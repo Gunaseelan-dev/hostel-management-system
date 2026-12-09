@@ -65,24 +65,29 @@ pipeline {
 
         stage('Deploy to AWS EC2 via SSM') {
             steps {
-                sh """
-                    cat > deploy_params.json <<EOF
-                    {
-                      "commands": [
-                        "set -e",
-                        "cd /opt/hostel-management",
-                        "aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}",
-                        "export ECR_REGISTRY=${ECR_REGISTRY}",
-                        "export IMAGE_TAG=${IMAGE_TAG}",
-                        "docker compose -f docker-compose.prod.yml pull",
-                        "docker compose -f docker-compose.prod.yml up -d --remove-orphans",
-                        "sleep 8",
-                        "curl -fsS http://localhost/api/health"
-                      ]
-                    }
-                    EOF
+                sh '''
+                    node -e '
+                      const fs = require("fs");
+                      const region = process.env.AWS_REGION;
+                      const registry = process.env.ECR_REGISTRY;
+                      const tag = process.env.IMAGE_TAG;
+                      const payload = {
+                        commands: [
+                          "set -e",
+                          "cd /opt/hostel-management",
+                          `aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${registry}`,
+                          `export ECR_REGISTRY=${registry}`,
+                          `export IMAGE_TAG=${tag}`,
+                          "docker compose -f docker-compose.prod.yml pull",
+                          "docker compose -f docker-compose.prod.yml up -d --remove-orphans",
+                          "sleep 8",
+                          "curl -fsS http://localhost/api/health"
+                        ]
+                      };
+                      fs.writeFileSync("deploy_params.json", JSON.stringify(payload, null, 2));
+                    '
 
-                    CMD_ID=\$(aws ssm send-command \
+                    CMD_ID=$(aws ssm send-command \
                         --region "${AWS_REGION}" \
                         --instance-ids "${EC2_INSTANCE_ID}" \
                         --document-name "AWS-RunShellScript" \
@@ -90,23 +95,23 @@ pipeline {
                         --query "Command.CommandId" \
                         --output text)
 
-                    echo "Triggered SSM deployment command: \$CMD_ID"
+                    echo "Triggered SSM deployment command: $CMD_ID"
 
                     aws ssm wait command-executed \
                         --region "${AWS_REGION}" \
-                        --command-id "\$CMD_ID" \
+                        --command-id "$CMD_ID" \
                         --instance-id "${EC2_INSTANCE_ID}"
 
-                    STATUS=\$(aws ssm get-command-invocation \
+                    STATUS=$(aws ssm get-command-invocation \
                         --region "${AWS_REGION}" \
-                        --command-id "\$CMD_ID" \
+                        --command-id "$CMD_ID" \
                         --instance-id "${EC2_INSTANCE_ID}" \
                         --query "Status" \
                         --output text)
 
-                    echo "Deployment status: \$STATUS"
-                    test "\$STATUS" = "Success"
-                """
+                    echo "Deployment status: $STATUS"
+                    test "$STATUS" = "Success"
+                '''
             }
         }
     }

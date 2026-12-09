@@ -21,7 +21,19 @@ Ensure `.env` is **never** committed (it is excluded in `.gitignore`).
 
 ---
 
-## Step 2: MongoDB Atlas Configuration
+## Step 2: Automated AWS Base Provisioning (or Manual Console Steps 3–6)
+You can provision the **S3 bucket**, **ECR repositories** (with 5-image lifecycle cleanup), **IAM Roles/Instance Profiles** (`HostelAppEC2Profile`, `HostelJenkinsEC2Profile`), and **Security Groups** (`hostel-app-sg`, `hostel-jenkins-sg`) in one command inside **AWS CloudShell**:
+```bash
+git clone https://github.com/<your-username>/hostel-management-system.git
+cd hostel-management-system
+export AWS_REGION=ap-south-1
+bash deploy/aws-provision.sh
+```
+Or follow Steps 3–6 below manually in the AWS Console.
+
+---
+
+## Step 2b: MongoDB Atlas Configuration
 1. Sign in to **MongoDB Atlas** and create an **M0 Free Tier** cluster.
 2. Under **Database Access**, create a database user (e.g., `hostel_app`) with `readWrite` permission on `hostel_db`.
 3. Under **Network Access**, allow the EC2 Elastic IP (or `0.0.0.0/0` during initial testing, then restrict to your EC2 public IP).
@@ -111,9 +123,14 @@ If you attach a domain name to your EC2 Elastic IP:
 ---
 
 ## Step 8: Jenkins CI/CD & GitHub Webhooks
-1. On your Jenkins server (Ubuntu EC2 with Docker & AWS CLI installed):
-   - Install plugins: **Pipeline**, **Git**, **GitHub Integration**, **Credentials Binding**.
-2. Add Jenkins **Secret Text** credentials matching `Jenkinsfile`:
+1. Launch a second Ubuntu 24.04 EC2 instance (`t3.small` recommended for Docker builds) with IAM Instance Profile **`HostelJenkinsEC2Profile`** and security group **`hostel-jenkins-sg`** (allow port `8080` from your IP + GitHub Webhook IPs).
+2. Run the automated Jenkins setup script on the Jenkins EC2 instance:
+   ```bash
+   git clone https://github.com/<your-username>/hostel-management-system.git /tmp/hms-repo
+   sudo bash /tmp/hms-repo/deploy/jenkins-bootstrap.sh
+   ```
+   Open `http://<JENKINS_PUBLIC_IP>:8080`, paste the printed initial admin password, and install suggested plugins + **GitHub Integration** & **Pipeline**.
+3. Add Jenkins **Secret Text** credentials matching `Jenkinsfile`:
    - `aws-region` (e.g., `ap-south-1`)
    - `aws-ecr-registry` (e.g., `<account-id>.dkr.ecr.ap-south-1.amazonaws.com`)
    - `aws-ec2-instance-id` (e.g., `i-0123456789abcdef0`)
